@@ -1,0 +1,306 @@
+openapi: 3.0.3
+info:
+  title: Payment Gateway API
+  version: 1.0.0
+  description: Payment processing API for the checkout payment gateway challenge.
+
+servers:
+  - url: http://localhost:8090
+
+tags:
+  - name: Payments
+
+paths:
+  /payment_gateway/payment:
+    post:
+      tags: [Payments]
+      operationId: processPayment
+      summary: Process a payment
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EncryptionKeyId'
+        - $ref: '#/components/parameters/EncryptedProperties'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcessPaymentRequest'
+            example:
+              client: EBAY
+              requestKey: merchant-order-001
+              cardNumber: compact-jwe-encrypted-card-number
+              expiryMonth: 12
+              expiryYear: 2030
+              currency: GBP
+              amount: 1000
+              cvv: compact-jwe-encrypted-cvv
+      responses:
+        '200':
+          description: Payment processed or declined by the bank.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+              example:
+                id: 497f6eca-6276-4993-bfeb-53cbbbba6f08
+                status: Authorized
+                cardNumberLastFour: '0002'
+                expiryMonth: 12
+                expiryYear: 2030
+                currency: GBP
+                amount: 1000
+        '4XX':
+          description: Client-side error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  errorId: '420'
+                  errorName: BANK_INVALID_RESPONSE_ERROR
+                  domain: PAYMENT_GATEWAY
+                  message: Bank returned an invalid response
+                  parameters:
+                    - name: rawDomain
+                      value: BANK
+                    - name: rawId
+                      value: '4004'
+                    - name: rawMessage
+                      value: Mandatory field missing.
+        '5XX':
+          description: Server-side error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  errorId: '521'
+                  errorName: BANK_INTERNAL_SERVER_ERROR
+                  domain: PAYMENT_GATEWAY
+                  message: Bank internal server error
+                  parameters:
+                    - name: rawDomain
+                      value: BANK
+                    - name: rawId
+                      value: '5002'
+                    - name: rawMessage
+                      value: Connect to network failed, processing.
+
+  /payment_gateway/payment/{id}:
+    get:
+      tags: [Payments]
+      operationId: getPaymentById
+      summary: Get a payment by ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Gateway-generated payment ID.
+          schema:
+            type: string
+            format: uuid
+            example: 497f6eca-6276-4993-bfeb-53cbbbba6f08
+      responses:
+        '200':
+          description: Payment details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+              example:
+                id: 497f6eca-6276-4993-bfeb-53cbbbba6f08
+                status: Authorized
+                cardNumberLastFour: '0002'
+                expiryMonth: 12
+                expiryYear: 2030
+                currency: GBP
+                amount: 1000
+        '4XX':
+          description: Client-side error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  errorId: '410'
+                  errorName: DB_NOT_FOUND_ERROR
+                  domain: PAYMENT_GATEWAY
+                  message: Payment was not found
+        '5XX':
+          description: Server-side error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  errorId: '500'
+                  errorName: INTERNAL_SERVER_ERROR
+                  domain: PAYMENT_GATEWAY
+                  message: An unexpected error occurred
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: OAuth2
+
+  parameters:
+    EncryptionKeyId:
+      name: Encryption-Key-Id
+      in: header
+      required: true
+      description: ID of the gateway public key used to encrypt sensitive fields.
+      schema:
+        type: string
+    EncryptedProperties:
+      name: Encrypted-Propertyies
+      in: header
+      required: true
+      description: Comma-separated encrypted request properties.
+      schema:
+        type: string
+        example: cardNumber,cvv
+
+  schemas:
+    ProcessPaymentRequest:
+      type: object
+      required:
+        - client
+        - requestKey
+        - cardNumber
+        - expiryMonth
+        - expiryYear
+        - currency
+        - amount
+        - cvv
+      properties:
+        client:
+          $ref: '#/components/schemas/ClientEnum'
+        requestKey:
+          type: string
+          minLength: 1
+          description: Merchant-generated idempotency key.
+        cardNumber:
+          type: string
+          description: Encrypted card number with RSA-OAEP-256 and A256GCM.
+        expiryMonth:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 12
+        expiryYear:
+          type: integer
+          format: int32
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          description: ISO 4217 currency code. It must be exactly 3 characters.
+          example: GBP
+        amount:
+          type: integer
+          format: int32
+          minimum: 1
+        cvv:
+          type: string
+          description: Encrypted CVV with RSA-OAEP-256 and A256GCM.
+
+    ClientEnum:
+      type: string
+      enum:
+        - EBAY
+        - AMAZON
+        - APPLE
+
+    PaymentResponse:
+      type: object
+      required:
+        - id
+        - status
+        - cardNumberLastFour
+        - expiryMonth
+        - expiryYear
+        - currency
+        - amount
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - Created
+            - Pending
+            - Authorized
+            - Declined
+            - Rejected
+        cardNumberLastFour:
+          type: string
+          pattern: '^\\d{4}$'
+        expiryMonth:
+          type: integer
+          format: int32
+        expiryYear:
+          type: integer
+          format: int32
+        currency:
+          type: string
+        amount:
+          type: integer
+          format: int32
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+
+    ErrorDetail:
+      type: object
+      required:
+        - errorId
+        - errorName
+        - domain
+        - message
+      properties:
+        errorId:
+          type: string
+          example: '400'
+        errorName:
+          type: string
+          example: VALIDATION_ERROR
+        domain:
+          type: string
+          example: PAYMENT_GATEWAY
+        message:
+          type: string
+          example: Amount must be a positive integer
+        parameters:
+          type: array
+          description: Raw parameters returned by the downstream bank, when available.
+          items:
+            $ref: '#/components/schemas/ErrorParameter'
+
+    ErrorParameter:
+      type: object
+      required:
+        - name
+        - value
+      properties:
+        name:
+          type: string
+          example: rawDomain
+        value:
+          type: string
+          example: BANK
